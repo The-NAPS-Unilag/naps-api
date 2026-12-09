@@ -47,7 +47,8 @@ class Base:
     MAIL_DEBUG = False
     MAIL_USERNAME = config("EMAIL_USER", default="")
     MAIL_PASSWORD = config("EMAIL_PASSWORD", default="")
-    MAIL_DEFAULT_SENDER = config("EMAIL_USER", default="")
+    # Address emails come from. Defaults to the account that sends them.
+    MAIL_DEFAULT_SENDER = config("MAIL_DEFAULT_SENDER", default=config("EMAIL_USER", default=""))
 
     # Cloudinary
     CLOUDINARY_CLOUD_NAME = config("CLOUDINARY_CLOUD_NAME", default="")
@@ -73,6 +74,8 @@ class Staging(Base):
 
     TESTING = True
     MAIL_SUPPRESS_SEND = True  # never send real email from tests
+    # Emails still need a sender to be built (and recorded) when EMAIL_USER is unset, as in CI.
+    MAIL_DEFAULT_SENDER = config("EMAIL_USER", default="naps-tests@example.com")
     SECRET_KEY = config("TEST_SECRET_KEY", default="test-secret")
     SQLALCHEMY_DATABASE_URI = _db_url(
         config("TEST_DATABASE_URI", default="postgresql://naps:naps@localhost:5432/naps_test")

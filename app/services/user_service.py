@@ -126,7 +126,7 @@ def send_verification_email(user):
 
         # Send email
         msg = Message('Email Verification',
-                      sender=current_app.config['MAIL_USERNAME'],
+                      sender=current_app.config['MAIL_DEFAULT_SENDER'],
                       recipients=[user.email])
 
         msg.html = f'''
@@ -454,7 +454,7 @@ def initiate_password_reset(email: str):
 
                 # Send password reset email
         msg = Message('Password Reset Request',
-                      sender=current_app.config['MAIL_USERNAME'],
+                      sender=current_app.config['MAIL_DEFAULT_SENDER'],
                       recipients=[email])
 
         msg.html = f'''

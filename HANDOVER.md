@@ -59,7 +59,7 @@ Fill in the blanks before you hand this over.
 |---|---|
 | Student app | https://naps-web-ten.vercel.app |
 | Admin dashboard | https://admin-dashboard-mu-inky-66.vercel.app |
-| API | ______________________ (ends in `/api` when the websites call it) |
+| API | Vercel, team `naps-teams-projects`, project `naps-api`. Redeploys on every push to `main`. Public address: ______________________ (the websites call it with `/api` on the end) |
 | Database | Neon project, database `naps-db`, region Frankfurt (eu-central-1) |
 | Email account | ______________________ |
 | Cloudinary cloud name | ______________________ |
@@ -293,7 +293,7 @@ Two things to know about website settings (the ones starting with `VITE_`):
 | Student app | Vercel (already in use) | Free, deploys from GitHub on every push. | Cloudflare Pages, Netlify |
 | Admin dashboard | Vercel (already in use) | Same. | Cloudflare Pages, Netlify |
 
-One rule for the API: **don't host it on Vercel or another "serverless" platform.** The repository has a `vercel.json` from earlier, and the API will start there, but live forum updates (new replies appearing without refreshing) need a server that stays running. Serverless platforms shut down between requests.
+One rule for the API: **don't host it on Vercel or another "serverless" platform.** (It's on Vercel today. Everything works there except live forum updates, so moving it to Render is the first improvement worth making.) The repository has a `vercel.json` from earlier, and the API will start there, but live forum updates (new replies appearing without refreshing) need a server that stays running. Serverless platforms shut down between requests.
 
 Also keep the API at **one** running copy (one instance or machine). Live forum updates only reach people connected to the same copy. Running two needs extra setup (Redis) that NAPS doesn't have yet. One copy handles a department-sized crowd comfortably.
 
