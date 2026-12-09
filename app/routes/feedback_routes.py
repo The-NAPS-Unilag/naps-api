@@ -8,7 +8,7 @@ feedback_bp = Blueprint('feedback_bp', __name__, url_prefix='/api/feedback')
 @jwt_required()
 def submit_feedback():
     """Submit new feedback."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     user_id = get_jwt_identity()
     subject = data.get('subject')
     message = data.get('message')

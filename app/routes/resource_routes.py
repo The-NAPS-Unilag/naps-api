@@ -1,3 +1,5 @@
+from app.extensions import db
+from werkzeug.exceptions import HTTPException
 from flask import Blueprint, request, jsonify, current_app
 import os
 from flask_jwt_extended import jwt_required, get_jwt_identity
@@ -9,6 +11,18 @@ from app.decorators.admin_decorator import admin_required
 from app.services.user_activity_service import create_activity
 
 resource_bp = Blueprint('resource', __name__, url_prefix='/api/resources')
+
+def _contributors_from_form():
+    """Accept contributors as repeated form fields or one comma-separated value.
+
+    The column is a comma-separated string, so a Python list must never reach it.
+    """
+    names = []
+    for value in request.form.getlist('contributors'):
+        names.extend(part.strip() for part in value.split(','))
+    names = [n for n in names if n]
+    return ', '.join(names) or None
+
 
 def format_resource_response(resource):
     """Helper function to format resource data for response."""
@@ -43,39 +57,42 @@ def _get_file_size(file):
 @resource_bp.route('/', methods=['POST'])
 @jwt_required()
 def upload_resource():
-    """Upload a new resource."""
-    if 'file' not in request.files:
-        return jsonify({'message': 'No file part'}), HTTPStatus.BAD_REQUEST
-
-    file = request.files['file']
-    if file.filename == '':
-        return jsonify({'message': 'No selected file'}), HTTPStatus.BAD_REQUEST
-
+    """Upload a new resource: a file (multipart "file") or a link ("url")."""
     required_fields = ['title', 'author', 'course_title', 'level']
     for field in required_fields:
-        if field not in request.form:
+        if not request.form.get(field):
             return jsonify({'message': f'Missing required field: {field}'}), HTTPStatus.BAD_REQUEST
 
-    upload_result = resource_service.upload_file(file)
-    if not upload_result.success:
-        return jsonify({'message': upload_result.error}), HTTPStatus.BAD_REQUEST
+    file = request.files.get('file')
+    link = (request.form.get('url') or '').strip()
 
-    try:
+    if file and file.filename:
+        upload_result = resource_service.upload_file(file)
+        if not upload_result.success:
+            return jsonify({'message': upload_result.error}), HTTPStatus.BAD_REQUEST
+        file_url = upload_result.data
         filename = file.filename or ''
         file_type = filename.rsplit('.', 1)[1].lower() if '.' in filename else None
         file_size = _get_file_size(file)
-        if file.stream:
-            file.stream.seek(0)
+    elif link:
+        # The web form lets students share a link instead of uploading a file.
+        if not link.lower().startswith(('http://', 'https://')) or len(link) > 500:
+            return jsonify({'message': 'URL must start with http:// or https:// and be under 500 characters'}), HTTPStatus.BAD_REQUEST
+        file_url, file_type, file_size = link, 'link', None
+    else:
+        return jsonify({'message': 'Upload a file or provide a URL'}), HTTPStatus.BAD_REQUEST
+
+    try:
 
         resource_data = {
             'title': request.form['title'],
             'author': request.form['author'],
             'course_title': request.form['course_title'],
             'level': request.form['level'],
-            'file_url': upload_result.data,
+            'file_url': file_url,
             'file_type': file_type,
             'file_size': file_size,
-            'contributors': request.form.getlist('contributors'),
+            'contributors': _contributors_from_form(),
             'uploaded_by': get_jwt_identity()
         }
         result = resource_service.create_resource(resource_data)
@@ -152,6 +169,10 @@ def delete_resource(resource_id):
 @resource_bp.errorhandler(Exception)
 def handle_error(e):
     """Global error handler for the blueprint."""
+    # Let real HTTP errors (404, 413 file too large, 415...) keep their status.
+    if isinstance(e, HTTPException):
+        return jsonify({'message': e.description}), e.code
+    db.session.rollback()
     current_app.logger.error(f"Resource API error: {str(e)}")
     return jsonify({
         'message': 'An unexpected error occurred',

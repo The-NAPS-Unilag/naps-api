@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from app.extensions import db
 from app.models.api_key import APIKey
 from app.decorators.admin_decorator import admin_required
@@ -20,12 +20,18 @@ def generate_api_key():
         db.session.rollback()
         return jsonify({'message': f'Failed to generate API key: {str(e)}'}), 500
 
-# TODO FIX UP a workaround, doesnt look safe to me.
 @auth_bp.route('/test_generate_api_key', methods=['POST'])
 def test_generate_api_key():
+    """Issue a real API key, for the test suite only.
+
+    Disabled (404) unless the app runs with TESTING=True, so it can't be used
+    to mint keys on a deployed server.
+    """
+    if not current_app.config.get('TESTING'):
+        return jsonify({'message': 'Not found'}), 404
     new_api_key = APIKey()
-    #db.session.add(new_api_key)
-    #db.session.commit()
+    db.session.add(new_api_key)
+    db.session.commit()
     return jsonify({'message': 'Test API key generated successfully', 'api_key': new_api_key.key}), 201
 
 @auth_bp.route('/api_keys', methods=['GET'])

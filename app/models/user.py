@@ -72,10 +72,14 @@ class User(db.Model):
 
         db.session.commit()
 
-    def update_details(self, current_level, profile_picture, bio):
-
-        self.current_level = current_level
-        self.profile_picture = profile_picture
-        self.bio = bio
+    def update_details(self, current_level=None, profile_picture=None, bio=None):
+        # Only overwrite what was sent. A profile edit without a new picture
+        # must not wipe the existing one.
+        if current_level is not None:
+            self.current_level = current_level
+        if profile_picture is not None:
+            self.profile_picture = profile_picture
+        if bio is not None:
+            self.bio = bio
 
         db.session.commit()

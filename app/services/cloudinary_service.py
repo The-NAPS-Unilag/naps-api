@@ -21,7 +21,7 @@ class UploadResult:
 class CloudinaryStorage:
     """Elegant Cloudinary storage service for file uploads and management."""
     
-    ALLOWED_EXTENSIONS = {'pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'gif'}
+    ALLOWED_EXTENSIONS = {'pdf', 'doc', 'docx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif'}
     MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB
 
     @staticmethod

@@ -1,4 +1,5 @@
 from datetime import datetime
+from app.utils.timeutil import local_now
 from app.extensions import db
 
 class Event(db.Model):
@@ -27,8 +28,14 @@ class Event(db.Model):
         return len(self.rsvps) >= self.capacity
 
     def is_past_event(self):
-        """Check if the event has already occurred."""
-        return datetime.now() > self.date
+        """Check if the event has already started.
+
+        ``date`` is stored at midnight and the start time lives in ``time``, so
+        both are combined; otherwise every event counts as "past" from 00:00
+        on its own day.
+        """
+        start = datetime.combine(self.date.date(), self.time) if self.time else self.date
+        return local_now() > start
 
     def get_rsvp_status_for_user(self, user_id):
         """Check if a specific user has RSVP'd for this event."""

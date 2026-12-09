@@ -1,7 +1,6 @@
 import string
 import datetime
 import secrets
-from typing import Dict
 
 from flask import current_app, jsonify
 from flask_mail import Message
@@ -10,19 +9,61 @@ from app.extensions import db, mail
 import re
 from app.models.user import User
 from app.models.mentorship import Mentorship
+from app.models.otp import OTPCode
 from app.schemas.user_schema import UserSchema
 from werkzeug.security import generate_password_hash, check_password_hash
 from email_validator import validate_email, EmailNotValidError
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 
 # OTP Configuration
-otp_store: Dict[str, Dict] = {}
 OTP_REQUEST_LIMIT = 3
 OTP_REQUEST_WINDOW = datetime.timedelta(minutes=15)
 OTP_RESEND_COOLDOWN = datetime.timedelta(minutes=1)
 OTP_EXPIRY_TIME = datetime.timedelta(minutes=5)
-# PASSWORD_RESET_EXPIRY_TIME =
+
+
+def _utcnow():
+    return datetime.datetime.utcnow()
+
+
+def _store_otp(email, hashed_otp, purpose, now):
+    """Save a new OTP for this email, enforcing the rate limits.
+
+    Returns None on success, or a (response, status) tuple when the request
+    should be refused.
+    """
+    record = db.session.get(OTPCode, email)
+    if record:
+        in_window = now - record.first_request_time < OTP_REQUEST_WINDOW
+        if record.request_count >= OTP_REQUEST_LIMIT and in_window:
+            return jsonify({'message': 'OTP request limit exceeded'}), 429
+        if now - record.last_request_time < OTP_RESEND_COOLDOWN:
+            return jsonify({'message': 'Please wait before requesting a new OTP'}), 429
+        if not in_window:
+            # The window has passed: start counting again.
+            record.request_count = 0
+            record.first_request_time = now
+    else:
+        record = OTPCode(email=email, request_count=0, first_request_time=now)
+        db.session.add(record)
+
+    record.hashed_otp = hashed_otp
+    record.purpose = purpose
+    record.expires_at = now + OTP_EXPIRY_TIME
+    record.request_count += 1
+    record.last_request_time = now
+    db.session.commit()
+    return None
+
+
+def _delete_otp(email):
+    record = db.session.get(OTPCode, email)
+    if record:
+        db.session.delete(record)
+        db.session.commit()
+
+
 def generate_otp():
     """
     Generate a 6-digit OTP.
@@ -47,7 +88,9 @@ def validate_email_format(email: str) -> bool:
         bool: True if the email format is valid, False otherwise.
     """
     try:
-        validate_email(email)
+        # Format check only: a DNS deliverability lookup is slow, fails offline
+        # and rejects reserved test domains.
+        validate_email(email, check_deliverability=False)
         return True
     except EmailNotValidError:
         return False
@@ -72,32 +115,14 @@ def send_verification_email(user):
 
         # Generate OTP
         otp = generate_otp()
-        now = datetime.datetime.now()
+        now = _utcnow()
 
         # Hash OTP before storing
         hashed_otp = generate_password_hash(otp)
 
-        # Check OTP request limits
-        if user.email in otp_store:
-            stored_data = otp_store[user.email]
-
-            # Check request count within window
-            if (stored_data.get('request_count', 0) >= OTP_REQUEST_LIMIT and
-                now - stored_data.get('first_request_time', now) < OTP_REQUEST_WINDOW):
-                return jsonify({'message': 'OTP request limit exceeded'}), 429
-
-            # Check cooldown between requests
-            if (now - stored_data.get('last_request_time', now) < OTP_RESEND_COOLDOWN):
-                return jsonify({'message': 'Please wait before requesting a new OTP'}), 429
-
-        # Store OTP information
-        otp_store[user.email] = {
-            'hashed_otp': hashed_otp,
-            'expires_at': now + OTP_EXPIRY_TIME,
-            'request_count': otp_store.get(user.email, {}).get('request_count', 0) + 1,
-            'first_request_time': otp_store.get(user.email, {}).get('first_request_time', now),
-            'last_request_time': now
-        }
+        refused = _store_otp(user.email, hashed_otp, 'verify', now)
+        if refused:
+            return refused
 
         # Send email
         msg = Message('Email Verification',
@@ -115,10 +140,11 @@ def send_verification_email(user):
         return jsonify({'message': 'OTP sent successfully'}), 200
 
     except Exception as e:
+        db.session.rollback()
         current_app.logger.error(f"Email sending failed: {str(e)}")
         return jsonify({'message': 'Email could not be sent'}), 500
 
-def verify_otp(email: str, otp: str) -> bool:
+def verify_otp(email: str, otp: str, purpose: str = None) -> bool:
     """
     Verify an OTP for a given email address.
 
@@ -133,22 +159,20 @@ def verify_otp(email: str, otp: str) -> bool:
         bool: True if the OTP is valid, False otherwise.
     """
 
-    # check if the otp is valid
-    if email not in otp_store:
+    record = db.session.get(OTPCode, email) if email else None
+    if not record:
+        return False
+    # A sign-up code must not reset a password, and the other way round.
+    if purpose and record.purpose != purpose:
         return False
 
-    stored_otp_data = otp_store[email]
-    now = datetime.datetime.now()
-
-    # Check expiration
-    if now > stored_otp_data['expires_at']:
-        del otp_store[email]
+    if _utcnow() > record.expires_at:
+        _delete_otp(email)
         return False
 
-    # Verify OTP using secure password hash comparison
     try:
-        if check_password_hash(stored_otp_data['hashed_otp'], otp):
-            del otp_store[email]
+        if check_password_hash(record.hashed_otp, str(otp or '')):
+            _delete_otp(email)
             return True
     except Exception:
         pass
@@ -165,8 +189,8 @@ def confirm_user_email(email: str, otp: str):
         email (str): The email address to confirm.
         otp (str): The OTP to verify.
     """
-    if verify_otp(email, otp):
-        user = User.query.filter_by(email=email).first()
+    if verify_otp(email, otp, 'verify'):
+        user = filter_by_email(email)
         if user:
             user.is_confirmed = True
             user.confirmed_on = datetime.datetime.now()
@@ -179,13 +203,8 @@ def cleanup_expired_otps():
     """
     Clean up expired OTP entries
     """
-    now = datetime.datetime.now()
-    expired_emails = [
-        email for email, data in otp_store.items()
-        if now > data['expires_at']
-    ]
-    for email in expired_emails:
-        del otp_store[email]
+    OTPCode.query.filter(OTPCode.expires_at < _utcnow()).delete()
+    db.session.commit()
 
 def get_user_by_id(user_id):
     """Get a single user by their ID."""
@@ -201,8 +220,17 @@ def user_exist(user_id):
 
 
 def filter_by_email(email):
-    """Filter a user by email."""
-    return User.query.filter_by(email=email).first()
+    """Find a user by email, ignoring case and stray whitespace."""
+    if not email:
+        return None
+    return User.query.filter(func.lower(User.email) == email.strip().lower()).first()
+
+
+def filter_by_matric(matric_no):
+    """Find a user by matric number, ignoring case and stray whitespace."""
+    if not matric_no:
+        return None
+    return User.query.filter(func.lower(User.matric_no) == matric_no.strip().lower()).first()
 
 
 def create_user(firstname, lastname, email, current_level, matric_no, password, departmental_fees=None, profile_picture=None):
@@ -212,9 +240,9 @@ def create_user(firstname, lastname, email, current_level, matric_no, password, 
     new_user = User(
         firstname=firstname,
         lastname=lastname,
-        email=email,
+        email=email.strip().lower(),
         current_level=current_level,
-        matric_no=matric_no,
+        matric_no=matric_no.strip() if matric_no else matric_no,
         departmental_fees=departmental_fees,
         profile_picture=profile_picture
     )
@@ -265,7 +293,9 @@ def create_admin_user(email, password, firstname, lastname, is_super_admin=False
 
 def get_all_users(search=None):
     """Get all non-admin users, with optional search."""
-    query = User.query.filter_by(is_admin=False, is_super_admin=False)
+    query = User.query.filter_by(is_admin=False, is_super_admin=False).filter(
+        ~User.email.like('%@deleted.invalid')
+    )
     if search:
         search_term = f"%{search}%"
         query = query.filter(
@@ -295,8 +325,61 @@ def reactivate_user(user_id):
     db.session.commit()
     return user, "User reactivated successfully."
 
+def delete_user_account(user):
+    """Delete a user without tripping foreign keys.
+
+    Rows that only matter to this user (activity feed, RSVPs, forum
+    memberships, pending applications, feedback, OTPs) are removed. If the user
+    still owns shared content (forum threads/messages, resources, events,
+    mentorships), the account is anonymised and deactivated instead, so other
+    people's threads and history stay intact.
+
+    Returns "deleted" or "anonymised".
+    """
+    from sqlalchemy.exc import IntegrityError
+    from app.models.user_activity import UserActivity
+    from app.models.event import RSVP
+    from app.models.forum import ForumMember
+    from app.models.feedback import Feedback
+    from app.models.mentorship import MentorshipApplication, MentorApplication
+
+    user_id = user.id
+    for model, column in (
+        (UserActivity, UserActivity.user_id),
+        (RSVP, RSVP.user_id),
+        (ForumMember, ForumMember.user_id),
+        (Feedback, Feedback.user_id),
+        (MentorshipApplication, MentorshipApplication.student_id),
+        (MentorApplication, MentorApplication.applicant_id),
+    ):
+        model.query.filter(column == user_id).delete(synchronize_session=False)
+    OTPCode.query.filter_by(email=user.email).delete(synchronize_session=False)
+
+    try:
+        with db.session.begin_nested():
+            db.session.delete(user)
+            db.session.flush()
+        db.session.commit()
+        return "deleted"
+    except IntegrityError:
+        # Savepoint rolled back; the clean-up above is still pending.
+        user = db.session.get(User, user_id)
+        user.email = f"deleted-{user_id}@deleted.invalid"
+        user.firstname = "Deleted"
+        user.lastname = "User"
+        user.matric_no = None
+        user.profile_picture = None
+        user.departmental_fees = None
+        user.bio = None
+        user.is_active = False
+        user.is_mentor = False
+        user.hash_password(secrets.token_urlsafe(32))
+        db.session.commit()
+        return "anonymised"
+
+
 def delete_user(user_id):
-    """Permanently delete a user from the database."""
+    """Delete a student account (admin action)."""
     user = get_user_by_id(user_id)
     if not user:
         return None, "User not found."
@@ -304,8 +387,7 @@ def delete_user(user_id):
     if user.is_admin or user.is_super_admin:
         return None, "Admin accounts cannot be deleted through this endpoint."
 
-    db.session.delete(user)
-    db.session.commit()
+    delete_user_account(user)
     return user, "User deleted successfully."
 
 def get_mentor_by_mentee_id(mentee_id):
@@ -363,18 +445,12 @@ def initiate_password_reset(email: str):
     try:
 
         otp = generate_otp()
-        now = datetime.datetime.now()
+        now = _utcnow()
         hashed_otp = generate_password_hash(otp)
 
-        # Store OTP with reset flag
-        otp_store[email] = {
-            'hashed_otp': hashed_otp,
-            'expires_at': now + OTP_EXPIRY_TIME,
-            'request_count': otp_store.get(email, {}).get('request_count', 0) + 1,
-            'first_request_time': otp_store.get(email, {}).get('first_request_time', now),
-            'last_request_time': now,
-            'purpose': 'password_reset'  # Flag to identify password reset OTPs
-        }
+        refused = _store_otp(email, hashed_otp, 'password_reset', now)
+        if refused:
+            return refused
 
                 # Send password reset email
         msg = Message('Password Reset Request',
@@ -393,6 +469,7 @@ def initiate_password_reset(email: str):
 
         return jsonify({'message': 'Password reset OTP sent successfully'}), 200
     except Exception as e:
+        db.session.rollback()
         current_app.logger.error(f"Error generating OTP: {str(e)}")
         return jsonify({'message': 'Error generating OTP'}), 500
 
@@ -413,7 +490,7 @@ def reset_password(email: str, otp: str, new_password: str):
 
     """
 
-    if not verify_otp(email, otp):
+    if not verify_otp(email, otp, 'password_reset'):
         return jsonify({'message': 'Invalid or expired OTP'}), 400
 
 
@@ -425,10 +502,6 @@ def reset_password(email: str, otp: str, new_password: str):
         # Update password
         user.hash_password(new_password)
         db.session.commit()
-
-        # Clear any remaining OTP data
-        if email in otp_store:
-            del otp_store[email]
 
         return jsonify({'message': 'Password reset successful'}), 200
 

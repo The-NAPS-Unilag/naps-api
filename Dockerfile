@@ -1,6 +1,6 @@
 # Multi-stage build for NAPS API
 # Stage 1: Builder
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 # Set working directory
 WORKDIR /app
@@ -40,7 +40,8 @@ COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    FLASK_APP=run.py
+    FLASK_APP=run.py \
+    APP_ENV=production
 
 # Create non-root user for security
 RUN useradd -m -u 1000 appuser && \
@@ -57,7 +58,11 @@ EXPOSE 5000
 
 # Health check endpoint
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:5000/health || exit 1
+    CMD curl -f http://localhost:${PORT:-5000}/health || exit 1
 
-# Run the application with gunicorn
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "4", "--threads", "2", "--timeout", "120", "--access-logfile", "-", "--error-logfile", "-", "run:app"]
+# Run the application with gunicorn.
+# Flask-SocketIO needs a single worker (rooms and polling sessions live in
+# process memory). Threads give concurrency; each open websocket holds one.
+# To scale out, add a Redis message_queue and sticky sessions first.
+# Set RUN_MIGRATIONS=1 to apply database migrations on start.
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS\" = \"1\" ]; then flask db upgrade -d migrations; fi && exec gunicorn --bind 0.0.0.0:${PORT:-5000} --worker-class gthread --workers 1 --threads 100 --timeout 120 --access-logfile - --error-logfile - run:app"]
