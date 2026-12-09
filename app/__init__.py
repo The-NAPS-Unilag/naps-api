@@ -12,28 +12,23 @@ from app.routes.mentorship import mentorship_bp
 from app.routes.feedback_routes import feedback_bp
 
 from app.socketio import socketio
+from app.config import config_from_env
+from app.cli import register_cli
 
 
-def create_app(config_class='app.config.Development'):
+def create_app(config_class=None):
     app = Flask(__name__)
-    app.config.from_object(config_class)
+    app.config.from_object(config_class or config_from_env())
     app.url_map.strict_slashes = False
 
+    # Browser origins allowed to call the API. Add more with the CORS_ORIGINS
+    # env var (comma separated) instead of editing this file.
+    cors_origins = app.config.get("CORS_ORIGINS", [])
     CORS(
         app,
         resources={
             r"/api/*": {
-                "origins": [
-                    "http://localhost:5173",
-                    "http://192.168.0.163:5173",
-                    "http://localhost:5000",
-                    "http://127.0.0.1:5000",
-                    "http://127.0.0.1",
-                    "http://127.0.0.1:5174",
-                    "https://naps-web-ten.vercel.app",
-                    "https://admin-dashboard-mu-inky-66.vercel.app",
-                    "http://localhost:5174",
-                ],
+                "origins": cors_origins,
                 "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                 "allow_headers": ["Content-Type", "Authorization", "X-API-Key"],
                 "supports_credentials": True,
@@ -57,5 +52,6 @@ def create_app(config_class='app.config.Development'):
     app.register_blueprint(mentorship_bp)
     app.register_blueprint(feedback_bp)
 
-    socketio.init_app(app, cors_allowed_origins="*")
+    socketio.init_app(app, cors_allowed_origins="*", async_mode="threading")
+    register_cli(app)
     return app

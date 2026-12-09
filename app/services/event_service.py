@@ -5,6 +5,7 @@ from app.services.notification_service import send_email
 from dataclasses import dataclass
 from sqlalchemy.exc import SQLAlchemyError
 from typing import Tuple, Optional, Dict, Any
+from app.utils.timeutil import local_now
 from datetime import datetime
 
 
@@ -110,7 +111,7 @@ def validate_event_data(event_data: Dict[str, Any]) -> Tuple[bool, Optional[str]
         return False, "Capacity must be greater than 0"
     try:
         event_dt = datetime.combine(event_data['date'], event_data['time'])
-        if event_dt < datetime.now():
+        if event_dt < local_now():
             return False, "Event cannot be in the past"
     except (ValueError, TypeError):
         return False, "Invalid date or time format"

@@ -1,3 +1,5 @@
+> **New to NAPS?** Start with [HANDOVER.md](HANDOVER.md): how to run the project, the settings it needs, and how to put it online. The rest of this file is the API reference for developers.
+
 # Complete API Documentation
 
 For full route reference, see `docs/API_ROUTES.md`

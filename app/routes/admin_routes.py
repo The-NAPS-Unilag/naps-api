@@ -9,6 +9,7 @@ from app.services.user_service import (
     reactivate_user,
     get_user_by_id,
     delete_user,
+    filter_by_email,
 )
 from app.services.resource_management_service import (
     get_all_resources,
@@ -33,13 +34,15 @@ admin_bp = Blueprint('admin', __name__, url_prefix='/api/admins')
 @admin_bp.route('/login', methods=['POST'])
 @api_key_required
 def login_admin():
-    data = request.get_json()
-    if not data or not data.get('email') or not data.get('password'):
+    data = request.get_json(silent=True) or {}
+    if not data.get('email') or not data.get('password'):
         return jsonify({"message": "Email and password are required"}), 400
 
-    user = User.query.filter_by(email=data['email']).first()
+    user = filter_by_email(data['email'])
 
     if user and (user.is_admin or user.is_super_admin) and user.verify_password(data['password']):
+        if user.is_active is False:
+            return jsonify({"message": "This admin account has been deactivated"}), 403
         access_token = create_access_token(identity=user.id)
         return jsonify(access_token=access_token), 200
     else:
@@ -53,7 +56,7 @@ def login_admin():
 @super_admin_required
 def create_super_admin():
     """Create a new super admin."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if not data or not all(k in data for k in ('email', 'password', 'firstname', 'lastname')):
         return jsonify({'message': 'Missing required fields.'}), 400
 
@@ -76,7 +79,7 @@ def create_super_admin():
 @super_admin_required
 def create_admin():
     """Create a new admin."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if not data or not all(k in data for k in ('email', 'password', 'firstname', 'lastname')):
         return jsonify({'message': 'Missing required fields.'}), 400
 
@@ -316,7 +319,7 @@ def reject_mentor_app_route(app_id):
 @admin_required
 def create_pairing_route():
     """Create a mentorship pairing."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     mentor_id = data.get('mentor_id')
     mentee_id = data.get('mentee_id')
 
@@ -352,7 +355,7 @@ def list_feedback_route():
 @admin_required
 def update_feedback_status_route(feedback_id):
     """Update the status of a feedback entry."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     status = data.get('status')
 
     if not status:

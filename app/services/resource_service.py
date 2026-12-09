@@ -104,7 +104,7 @@ class ResourceResult:
     error: Optional[str] = None
 
 # Constants
-ALLOWED_EXTENSIONS = {'pdf', 'doc', 'docx'}
+ALLOWED_EXTENSIONS = {'pdf', 'doc', 'docx', 'ppt', 'pptx'}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB
 
 def validate_file(file: FileStorage) -> Tuple[bool, Optional[str]]:
@@ -151,11 +151,12 @@ def validate_resource_data(resource_data: Dict[str, Any]) -> Tuple[bool, Optiona
         if field not in resource_data:
             return False, f"Missing required field: {field}"
 
-    if not resource_data.get('contributors'):
-        resource_data['contributors'] = []
-
-    if not isinstance(resource_data['contributors'], list):
-        return False, "Contributors must be a list"
+    contributors = resource_data.get('contributors')
+    if isinstance(contributors, (list, tuple)):
+        # Stored as a comma-separated string (String(500) column).
+        resource_data['contributors'] = ', '.join(str(c).strip() for c in contributors if str(c).strip()) or None
+    elif not contributors:
+        resource_data['contributors'] = None
 
     return True, None
 
@@ -191,61 +192,6 @@ def get_pending_resources() -> ResourceResult:
         resources = Resource.query.filter_by(status='pending').all()
         return ResourceResult(success=True, data=resources)
     except SQLAlchemyError as e:
-        return ResourceResult(success=False, error=str(e))
-
-def get_resource_by_id(resource_id: int) -> ResourceResult:
-    """Get a specific resource by ID."""
-    try:
-        resource = Resource.query.get(resource_id)
-        if not resource:
-            return ResourceResult(success=False, error="Resource not found")
-        return ResourceResult(success=True, data=resource)
-    except SQLAlchemyError as e:
-        return ResourceResult(success=False, error=str(e))
-
-def approve_resource(resource_id: int) -> ResourceResult:
-    """Approve a resource and notify the uploader."""
-    try:
-        result = get_resource_by_id(resource_id)
-        if not result.success:
-            return result
-
-        resource = result.data
-        resource.status = 'approved'
-        db.session.commit()
-
-        # Notify user
-        uploader = User.query.get(resource.uploaded_by)
-        if uploader:
-            subject = "Your Resource has been Approved!"
-            html_body = f"<p>Hi {uploader.firstname},</p><p>Your submitted resource, '{resource.title}', has been approved by an admin and is now available in the library.</p><p>Thank you for your contribution!</p>"
-            send_email(subject, [uploader.email], html_body)
-
-        return ResourceResult(success=True, data=resource)
-    except SQLAlchemyError as e:
-        db.session.rollback()
-        return ResourceResult(success=False, error=str(e))
-
-def reject_resource(resource_id: int) -> ResourceResult:
-    """Reject a resource by updating its status and notify the uploader."""
-    resource = Resource.query.get(resource_id)
-    if not resource:
-        return ResourceResult(success=False, error="Resource not found")
-
-    try:
-        resource.status = 'rejected'
-        db.session.commit()
-
-        # Notify user
-        uploader = User.query.get(resource.uploaded_by)
-        if uploader:
-            subject = "Your Resource has been Rejected!"
-            html_body = f"<p>Hi {uploader.firstname},</p><p>Your submitted resource, '{resource.title}', has been rejected by an admin.</p><p>Please revise and resubmit.</p>"
-            send_email(subject, [uploader.email], html_body)
-
-        return ResourceResult(success=True)
-    except SQLAlchemyError as e:
-        db.session.rollback()
         return ResourceResult(success=False, error=str(e))
 
 def delete_resource(resource_id) -> ResourceResult:

@@ -26,7 +26,7 @@ def create_forum():
     if not user or not user.is_admin:  # Only admins can create forums
         return jsonify({'message': 'Unauthorized. Only admins can create forums.'}), 403
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if not data:
         return jsonify({'message': 'Request body must be JSON'}), 400
 
@@ -85,7 +85,7 @@ def get_forum_threads(forum_id):
 def create_thread(forum_id):
     """Create a new thread in a forum."""
     user_id = get_jwt_identity()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if 'title' not in data or 'body' not in data:
         return jsonify({'message': 'Title and body are required.'}), 400
 

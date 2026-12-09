@@ -46,7 +46,7 @@ tests/
 # Misc
 .DS_Store
 *.log
-migrations/
+migrations/__pycache__/
 workflow.sh
 vercel.json
 setup.py

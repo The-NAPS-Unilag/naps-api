@@ -1,3 +1,5 @@
+from app.extensions import db
+from werkzeug.exceptions import HTTPException
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime
@@ -50,6 +52,23 @@ def get_event(event_id):
     user_id = get_jwt_identity()
     return jsonify(format_event_response(result.data, user_id)), HTTPStatus.OK
 
+def _parse_date(value):
+    """Accept 'YYYY-MM-DD' or a full ISO string such as JS toISOString()
+    ('2026-03-01T00:00:00.000Z'). Python 3.10 can't parse the 'Z' form."""
+    return datetime.strptime(str(value).strip()[:10], '%Y-%m-%d').date()
+
+
+def _parse_time(value):
+    """Accept 'HH:MM' or 'HH:MM:SS' (some browsers send seconds)."""
+    value = str(value).strip()
+    for fmt in ('%H:%M', '%H:%M:%S'):
+        try:
+            return datetime.strptime(value, fmt).time()
+        except ValueError:
+            continue
+    raise ValueError(f"time '{value}' must look like HH:MM")
+
+
 @event_bp.route('/', methods=['POST'])
 @jwt_required()
 def create_event():
@@ -76,8 +95,8 @@ def create_event():
         event_data = {
             'name': data['name'],
             'description': data['description'],
-            'date': datetime.fromisoformat(data['date']).date(),
-            'time': datetime.strptime(data['time'], '%H:%M').time(),
+            'date': _parse_date(data['date']),
+            'time': _parse_time(data['time']),
             'location': data['location'],
             'event_type': data['event_type'],
             'capacity': int(data['capacity']),
@@ -161,6 +180,10 @@ def get_user_rsvps():
 @event_bp.errorhandler(Exception)
 def handle_error(e):
     """Global error handler for the blueprint."""
+    # Let real HTTP errors (404, 413 file too large, 415...) keep their status.
+    if isinstance(e, HTTPException):
+        return jsonify({'message': e.description}), e.code
+    db.session.rollback()
     return jsonify({
         'message': 'An unexpected error occurred',
         'error': str(e)

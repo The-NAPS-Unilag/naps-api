@@ -1,6 +1,9 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime
+from zoneinfo import ZoneInfo
+from dateutil.parser import isoparse
+from app.utils.timeutil import APP_TIMEZONE
 from app.decorators.admin_decorator import admin_required
 from app.models import Mentorship
 from app.models.mentorship import MentorApplication
@@ -15,7 +18,7 @@ mentorship_bp = Blueprint('mentorship', __name__, url_prefix='/api/mentorship')
 def apply_for_mentorship():
     """Apply for mentorship as a student"""
     user_id = get_jwt_identity()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     user = User.query.get(user_id)
     if not user:
@@ -51,7 +54,7 @@ def apply_for_mentorship():
 def apply_to_be_mentor():
     """Apply to become a mentor"""
     user_id = get_jwt_identity()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
   
     user = User.query.get(user_id)
     if not user:
@@ -85,8 +88,8 @@ def apply_to_be_mentor():
         return jsonify({'message': str(e)}), 500
 
 @mentorship_bp.route('/applications', methods=['GET'])
-@admin_required
 @jwt_required()
+@admin_required
 def get_pending_applications():
     """Get pending mentorship applications (Admin only)"""
     user_id = get_jwt_identity()
@@ -99,8 +102,8 @@ def get_pending_applications():
     return jsonify([app.to_dict() for app in applications]), 200
 
 @mentorship_bp.route('/mentor-applications', methods=['GET'])
-@admin_required
 @jwt_required()
+@admin_required
 def get_pending_mentor_applications():
     """Get pending mentor applications (Admin only)"""
     user_id = get_jwt_identity()
@@ -113,8 +116,8 @@ def get_pending_mentor_applications():
     return jsonify([app.to_dict() for app in applications]), 200
 
 @mentorship_bp.route('/mentor-applications/<int:application_id>/approve', methods=['POST'])
-@admin_required
 @jwt_required()
+@admin_required
 def approve_mentor_application(application_id):
     """Approve a mentor application (Admin only)"""
     user_id = get_jwt_identity()
@@ -133,8 +136,8 @@ def approve_mentor_application(application_id):
     }), 200
 
 @mentorship_bp.route('/mentor-applications/<int:application_id>/reject', methods=['POST'])
-@admin_required
 @jwt_required()
+@admin_required
 def reject_mentor_application(application_id):
     """Reject a mentor application (Admin only)"""
     user_id = get_jwt_identity()
@@ -143,7 +146,7 @@ def reject_mentor_application(application_id):
     if not user or not user.is_admin:
         return jsonify({'message': 'Unauthorized'}), 403
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if 'reason' not in data:
         return jsonify({'message': 'Reason is required'}), 400
 
@@ -157,8 +160,8 @@ def reject_mentor_application(application_id):
     }), 200
 
 @mentorship_bp.route('/assign-mentor', methods=['POST'])
-@admin_required
 @jwt_required()
+@admin_required
 def assign_mentor():
     """Assign a mentor to a student (Admin only)"""
     user_id = get_jwt_identity()
@@ -167,7 +170,7 @@ def assign_mentor():
     if not user or not user.is_admin:
         return jsonify({'message': 'Unauthorized'}), 403
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     required_fields = ['mentorship_application_id', 'mentor_id']
     if not all(field in data for field in required_fields):
         return jsonify({'message': 'Missing required fields'}), 400
@@ -191,16 +194,26 @@ def assign_mentor():
 def schedule_session():
     """Schedule a mentorship session"""
     user_id = get_jwt_identity()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     required_fields = ['mentorship_id', 'scheduled_time', 'duration']
     if not all(field in data for field in required_fields):
         return jsonify({'message': 'Missing required fields'}), 400
 
     try:
-        scheduled_time = datetime.fromisoformat(data['scheduled_time'])
-    except ValueError:
+        # isoparse handles '...Z' and offsets on every Python version.
+        scheduled_time = isoparse(str(data['scheduled_time']))
+        if scheduled_time.tzinfo is not None:
+            # Store wall-clock time in the app timezone, like events.
+            scheduled_time = scheduled_time.astimezone(ZoneInfo(APP_TIMEZONE)).replace(tzinfo=None)
+    except (ValueError, OverflowError):
         return jsonify({'message': 'Invalid date format. Use ISO format.'}), 400
+
+    mentorship = Mentorship.query.get(data['mentorship_id'])
+    if not mentorship:
+        return jsonify({'message': 'Mentorship not found'}), 404
+    if str(user_id) not in (str(mentorship.mentor_id), str(mentorship.mentee_id)):
+        return jsonify({'message': 'You are not part of this mentorship'}), 403
 
     session, message = MentorshipService.schedule_session(
         data['mentorship_id'],
@@ -222,7 +235,7 @@ def schedule_session():
 def submit_feedback():
     """Submit feedback for a session"""
     user_id = get_jwt_identity()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     required_fields = ['session_id', 'rating']
     if not all(field in data for field in required_fields):
